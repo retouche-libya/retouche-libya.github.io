@@ -11,7 +11,7 @@ const ADMIN_KEY = 'CHANGE-ME-to-a-long-secret';
 
 const SHEETS = {
   Visits:    ['time', 'sid', 'page', 'referrer', 'device'],
-  Carts:     ['sid', 'updated', 'items', 'total', 'name', 'phone', 'city', 'status'],
+  Carts:     ['sid', 'updated', 'items', 'total', 'name', 'phone', 'city', 'status', 'ts'],
   Orders:    ['time', 'orderNo', 'sid', 'name', 'phone', 'city', 'area', 'address', 'items', 'subtotal', 'delivery', 'total', 'note', 'status'],
   Customers: ['phone', 'name', 'city', 'firstSeen', 'lastSeen', 'orders', 'spent', 'type']
 };
@@ -82,7 +82,12 @@ function upsertCustomer_(d, isOrder, amount) {
 function upsertCart_(d, status) {
   const sh = sheet_('Carts');
   const r = findRow_(sh, 1, d.sid);
-  const prev = r > 0 ? sh.getRange(r, 1, 1, 8).getValues()[0] : null;
+  const prev = r > 0 ? sh.getRange(r, 1, 1, 9).getValues()[0] : null;
+  // Requests can arrive out of order: ignore an event older than the one already stored.
+  const ts = Number(d.ts) || Date.now();
+  if (prev && Number(prev[8] || 0) > ts) return;
+  // After an order, only a new non-empty cart reopens the row.
+  if (prev && prev[7] === 'ordered' && status !== 'ordered' && !(status === 'open' && d.items && d.items.length)) return;
   const row = [
     clean_(d.sid, 40), new Date(),
     d.items ? itemsText_(d.items) : (prev ? prev[2] : ''),
@@ -90,11 +95,10 @@ function upsertCart_(d, status) {
     clean_(d.name, 80) || (prev ? prev[4] : ''),
     tel_(d.phone) || (prev && prev[5] ? "'" + prev[5] : ''),
     clean_(d.city, 60) || (prev ? prev[6] : ''),
-    status
+    status,
+    ts
   ];
-  if (prev && prev[7] === 'ordered' && status !== 'ordered' && d.items && d.items.length) row[7] = status; // new cart after an order
-  else if (prev && prev[7] === 'ordered' && status !== 'ordered') return;
-  if (r > 0) sh.getRange(r, 1, 1, 8).setValues([row]); else sh.appendRow(row);
+  if (r > 0) sh.getRange(r, 1, 1, 9).setValues([row]); else sh.appendRow(row);
 }
 
 function doPost(e) {
@@ -119,7 +123,7 @@ function doPost(e) {
       sheet_('Orders').appendRow([new Date(), clean_(o.no, 20), clean_(d.sid, 40), clean_(o.name, 80), tel_(o.phone),
         clean_(o.city, 60), clean_(o.area, 80), clean_(o.address, 200), itemsText_(o.items), Number(o.subtotal || 0),
         clean_(o.deliveryText, 60), clean_(o.totalText, 60), clean_(o.note, 300), 'جديد']);
-      upsertCart_({ sid: d.sid, items: o.items, total: o.subtotal, name: o.name, phone: o.phone, city: o.city }, 'ordered');
+      upsertCart_({ sid: d.sid, ts: d.ts, items: o.items, total: o.subtotal, name: o.name, phone: o.phone, city: o.city }, 'ordered');
       upsertCustomer_(o, true, total);
     }
   } finally {
