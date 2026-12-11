@@ -1325,5 +1325,83 @@ window.addEventListener("hashchange",route);
   route();
 })();
 </script>
+<!-- ================= Meta Pixel (بكسل ميتا) ================= -->
+<script>
+/* Pixel ID من مدير الأحداث في حساب الإعلانات. */
+(function(){
+  var PIXEL_ID = "2360390364746363";
+  var LYD_PER_USD = 6.4;           // سعر الصرف لتحويل قيمة الطلب إلى دولار (عملة حساب الإعلانات). عدّليه عند الحاجة.
+  var CURRENCY = "USD";
+
+  // لا نتتبع لوحة الإدارة ولا جهاز صاحبة المتجر (الذي أُدخل فيه المفتاح السري).
+  function isOwner(){
+    try{ return location.hash==="#admin" || !!ls.get(LS_KEY,""); }catch(e){ return false; }
+  }
+  if(isOwner()) return;
+
+  !function(f,b,e,v,n,t,s){if(f.fbq)return;n=f.fbq=function(){n.callMethod?
+  n.callMethod.apply(n,arguments):n.queue.push(arguments)};if(!f._fbq)f._fbq=n;
+  n.push=n;n.loaded=!0;n.version='2.0';n.queue=[];t=b.createElement(e);t.async=!0;
+  t.src=v;s=b.getElementsByTagName(e)[0];s.parentNode.insertBefore(t,s)}(window,
+  document,'script','https://connect.facebook.net/en_US/fbevents.js');
+  fbq('init', PIXEL_ID);
+  fbq('track', 'PageView');
+
+  function usd(lyd){ return Math.round((Number(lyd)||0)/LYD_PER_USD*100)/100; }
+  function fire(name, params, eventId){
+    if(isOwner()) return;
+    try{ eventId ? fbq('track', name, params, {eventID: eventId}) : fbq('track', name, params); }catch(e){}
+  }
+  function wrap(fnName, before){
+    var orig = window[fnName];
+    if(typeof orig !== "function") return;
+    window[fnName] = function(){
+      try{ before.apply(this, arguments); }catch(e){}
+      return orig.apply(this, arguments);
+    };
+  }
+
+  // مشاهدة صفحة بوكس
+  var lastViewed = "";
+  wrap("renderProductPage", function(id){
+    if(id === lastViewed) return; lastViewed = id;
+    var p = findP(id); if(!p) return;
+    fire('ViewContent', {content_ids:[p.id], content_name:p.name, content_type:'product',
+      value:usd(p.price), currency:CURRENCY, price_lyd:p.price});
+  });
+
+  // إضافة للسلة
+  wrap("addToCart", function(id, qty){
+    var p = findP(id); if(!p || p.availability === "out") return;
+    var q = qty || 1;
+    fire('AddToCart', {content_ids:[p.id], content_name:p.name, content_type:'product',
+      contents:[{id:p.id, quantity:q}], value:usd(p.price*q), currency:CURRENCY, value_lyd:p.price*q});
+  });
+
+  // بدء إتمام الطلب
+  wrap("checkout", function(){
+    var lines = cartLines(); if(!lines.length) return;
+    var sub = subtotal();
+    fire('InitiateCheckout', {content_ids:lines.map(function(l){return l.id}), content_type:'product',
+      contents:lines.map(function(l){return {id:l.id, quantity:l.qty}}),
+      num_items:lines.reduce(function(s,l){return s+l.qty},0), value:usd(sub), currency:CURRENCY, value_lyd:sub});
+  });
+
+  // تم الطلب (Purchase) + تسجيل عضوية (CompleteRegistration)
+  wrap("track", function(type, data){
+    if(type === "order" && data && data.order){
+      var o = data.order, items = o.items || [];
+      var lyd = (Number(o.subtotal)||0) - (Number(o.discount)||0);
+      fire('Purchase', {content_ids:items.map(function(i){return i.id}), content_type:'product',
+        contents:items.map(function(i){return {id:i.id, quantity:i.qty, item_price:usd(i.price)}}),
+        num_items:items.reduce(function(s,i){return s+i.qty},0),
+        value:usd(lyd), currency:CURRENCY, value_lyd:lyd, order_no:o.no, city:o.city}, o.no);
+    } else if(type === "signup"){
+      fire('CompleteRegistration', {});
+    }
+  });
+})();
+</script>
+<!-- ================= نهاية Meta Pixel ================= -->
 </body>
 </html>
