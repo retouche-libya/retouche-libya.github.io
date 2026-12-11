@@ -244,6 +244,11 @@ td .th img,td .th svg{width:100%;height:100%;object-fit:cover}
 .mini.del{color:#b3261e}
 .tbl-wrap{overflow-x:auto}
 .city-row{display:grid;grid-template-columns:1fr 130px auto 40px;gap:8px;margin-bottom:8px;align-items:center}
+.cart-lead{background:var(--blush);border-radius:14px;padding:12px;display:grid;gap:6px}
+.cart-lead b{color:var(--wine)}
+.cart-lead small{color:var(--ink)}
+.wa-ask{text-align:center;color:#1a7f45;font-weight:700;font-size:14px;padding:4px}
+.wa-ask:hover{text-decoration:underline}
 .coupon-row{display:flex;gap:8px}
 .coupon-row .inp{flex:1;text-transform:uppercase}
 .coupon-row .btn{padding:10px 16px}
@@ -543,7 +548,9 @@ function trackCart(){
   clearTimeout(cartTimer);
   cartTimer=setTimeout(()=>track("cart",{items:cartLines().map(l=>({id:l.id,name:l.p.name,qty:l.qty})),total:subtotal()}),1500);
 }
-let lastLead="";
+let lastLead="", leadTimer=null;
+// Send the number a moment after it is complete, so a customer who types it and then leaves is still known.
+function leadSoon(){ clearTimeout(leadTimer); leadTimer=setTimeout(trackLead,1200); }
 function trackLead(){
   const phone=$("#cPhone")?.value.trim().replace(/\s/g,"");
   if(!phone||!/^(\+?218|00218|0)?9[1-5]\d{7}$/.test(phone)) return;
@@ -648,6 +655,7 @@ function renderProductPage(id){
         <button class="btn btn-primary" style="flex:1" ${out?"disabled":""} onclick="addToCart('${p.id}',ppQty);openCart()">${out?"غير متوفر":pre?"احجزي الآن":"أضيفي للسلة"}</button>
       </div>
       ${out?"":`<button class="btn btn-ghost btn-block" onclick="addToCart('${p.id}',ppQty,true);checkout()">${pre?"احجزي وأكملي الطلب":"اشتري الآن"}</button>`}
+      ${DATA.settings.whatsapp?`<a class="wa-ask" href="https://wa.me/${esc(DATA.settings.whatsapp)}?text=${encodeURIComponent("مرحباً ريتوش 👋 أستفسر عن: "+p.name+"\n"+SITE_URL+"/#p/"+p.id)}" target="_blank" rel="noopener">💬 عندك سؤال؟ راسلينا على واتساب</a>`:""}
       <ul class="pp-perks">
         <li>🚚 توصيل لجميع المدن الليبية، وسعر التوصيل حسب المدينة</li>
         <li>💵 الدفع نقداً عند الاستلام</li>
@@ -722,9 +730,31 @@ function renderCart(){
     <span class="qty"><button onclick="setQty('${l.id}',1)">+</button><span>${l.qty}</span><button onclick="setQty('${l.id}',-1)">−</button></span>
     <button class="rm" onclick="removeLine('${l.id}')">حذف</button></div>
     <b style="color:var(--wine);white-space:nowrap">${fmt(l.p.price*l.qty)} د.ل</b></div>`).join("");
+  const c=ls.get(LS_CUST,{}), known=c.phone&&PHONE_RE.test(c.phone);
   $("#cartFoot").innerHTML=`<div class="row"><span>المجموع</span><b>${fmt(subtotal())} د.ل</b></div>
     <div class="note">سعر التوصيل يُضاف حسب مدينتك، والدفع عند الاستلام.</div>
-    <button class="btn btn-primary btn-block" onclick="checkout()">إتمام الطلب</button>`;
+    <button class="btn btn-primary btn-block" onclick="checkout()">إتمام الطلب</button>
+    ${DATA.settings.whatsapp?`<button class="btn btn-ghost btn-block" onclick="orderViaWhatsApp()">💬 اطلبي عبر واتساب</button>`:""}
+    <div class="cart-lead">${known
+      ?`<small>📌 سلتك محفوظة، وسنتواصل معك على <b dir="ltr">${esc(c.phone)}</b> لإكمال الطلب إذا احتجتِ مساعدة.</small>`
+      :`<b>📌 احجزي سلتك</b><small>اتركي رقمك ونتواصل معك لإكمال طلبك أو للإجابة عن أسئلتك.</small>
+        <div class="coupon-row"><input class="inp" id="qPhone" inputmode="tel" dir="ltr" placeholder="09XXXXXXXX" autocomplete="tel" onkeydown="if(event.key==='Enter')quickLead()"><button class="btn btn-ghost" type="button" onclick="quickLead()">إرسال</button></div>
+        <span class="coupon-msg" id="qMsg"></span>`}</div>`;
+}
+// Optional: a visitor leaves only her number from the cart; it lands in the Sheet with her cart.
+function quickLead(){
+  const phone=$("#qPhone").value.trim().replace(/\s/g,""), msg=$("#qMsg");
+  if(!PHONE_RE.test(phone)){ msg.className="coupon-msg bad"; msg.textContent="رقم الهاتف غير صحيح (مثال: 0912345678)"; return; }
+  const c=ls.get(LS_CUST,{}); ls.set(LS_CUST,{...c,phone});
+  track("checkout",{name:c.name||"",phone,city:c.city||"",items:cartLines().map(l=>({id:l.id,name:l.p.name,qty:l.qty})),total:subtotal()});
+  toast("شكراً! سنتواصل معك قريباً 💐"); renderCart();
+}
+// The customer messages the store directly with her cart; her number reaches the store in WhatsApp.
+function orderViaWhatsApp(){
+  const lines=cartLines(); if(!lines.length) return;
+  const text="مرحباً ريتوش 👋 أرغب بطلب:\n"+lines.map(l=>`• ${l.p.name} × ${l.qty} (${fmt(l.p.price*l.qty)} د.ل)`).join("\n")+`\nالمجموع: ${fmt(subtotal())} د.ل`;
+  track("cart",{items:lines.map(l=>({id:l.id,name:l.p.name,qty:l.qty})),total:subtotal(),via:"whatsapp"});
+  window.open(`https://wa.me/${DATA.settings.whatsapp}?text=${encodeURIComponent(text)}`,"_blank","noopener");
 }
 function openCart(){renderCart();$("#cart").classList.add("show");$("#overlay").classList.add("show")}
 function openModal(){$("#modal").classList.add("show");$("#overlay").classList.add("show")}
@@ -790,8 +820,8 @@ function checkout(){
     <div class="row" style="align-items:center;margin-bottom:6px"><h2 style="color:var(--wine)">بيانات الطلب</h2><button class="x" onclick="closeAll()">×</button></div>
     <p style="color:var(--muted);font-size:14px;margin-bottom:14px">${c.name?`أهلاً ${esc(c.name)}، تأكدي من بياناتك.`:"لا يلزم إنشاء حساب، فقط بيانات التوصيل."}</p>
     <div class="two">
-      <label class="f">الاسم الكامل<input class="inp" id="cName" value="${esc(c.name)}" autocomplete="name" onchange="trackLead()"></label>
-      <label class="f">رقم الهاتف<input class="inp" id="cPhone" value="${esc(c.phone)}" inputmode="tel" dir="ltr" placeholder="09XXXXXXXX" autocomplete="tel" onchange="trackLead()"></label>
+      <label class="f">الاسم الكامل<input class="inp" id="cName" value="${esc(c.name)}" autocomplete="name" oninput="leadSoon()" onchange="trackLead()"></label>
+      <label class="f">رقم الهاتف<input class="inp" id="cPhone" value="${esc(c.phone)}" inputmode="tel" dir="ltr" placeholder="09XXXXXXXX" autocomplete="tel" oninput="leadSoon()" onchange="trackLead()"></label>
     </div>
     <label class="f">المدينة<select class="inp" id="cCity" onchange="renderAreas()">
       <option value="">اختاري المدينة</option>
