@@ -244,6 +244,19 @@ td .th img,td .th svg{width:100%;height:100%;object-fit:cover}
 .mini.del{color:#b3261e}
 .tbl-wrap{overflow-x:auto}
 .city-row{display:grid;grid-template-columns:1fr 130px auto 40px;gap:8px;margin-bottom:8px;align-items:center}
+.coupon-row{display:flex;gap:8px}
+.coupon-row .inp{flex:1;text-transform:uppercase}
+.coupon-row .btn{padding:10px 16px}
+.coupon-msg{font-size:13px;min-height:18px;color:var(--muted)}
+.coupon-msg.ok{color:var(--ok);font-weight:700}
+.coupon-msg.bad{color:#b3261e}
+.optin{display:flex;gap:8px;align-items:flex-start;font-size:14px;margin:4px 0 12px;cursor:pointer}
+.optin input{margin-top:4px;flex:none;accent-color:var(--wine)}
+.kprods{display:grid;gap:6px;margin:6px 0;font-size:14px}
+.kprods label{display:flex;gap:8px;align-items:center}
+.camp-preview{background:#e7f8ee;border:1px solid #c9ecd6;border-radius:14px;padding:12px 14px;font-size:14px;line-height:1.8}
+tr.sent td{color:var(--muted)}
+.camp-send{padding:7px 14px;font-size:13px;white-space:nowrap}
 .stats-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(180px,1fr));gap:12px}
 .stat{background:var(--paper);border:1px solid var(--line);border-radius:16px;padding:14px 16px;display:grid;gap:2px}
 .stat span{color:var(--muted);font-size:13px}
@@ -381,10 +394,14 @@ td .th img,td .th svg{width:100%;height:100%;object-fit:cover}
         <button class="chip" data-tab="customers" onclick="adminTab('customers')">الزبائن</button>
         <button class="chip" data-tab="orders" onclick="adminTab('orders')">الطلبات</button>
         <button class="chip" data-tab="prod" onclick="adminTab('prod')">المنتجات</button>
+        <button class="chip" data-tab="coupons" onclick="adminTab('coupons')">أكواد الخصم</button>
+        <button class="chip" data-tab="campaign" onclick="adminTab('campaign')">رسائل واتساب</button>
         <button class="chip" data-tab="settings" onclick="adminTab('settings')">الإعدادات والتوصيل</button>
       </div>
       <div id="tab-stats"><div id="statsBody"></div></div>
       <div id="tab-customers" class="panel hidden"><div id="custBody"></div></div>
+      <div id="tab-coupons" class="panel hidden"><div id="couponsBody"></div></div>
+      <div id="tab-campaign" class="panel hidden"><div id="campBody"></div></div>
       <div id="tab-prod" class="panel hidden">
         <div class="row" style="margin-bottom:12px;align-items:center"><b>كل المنتجات</b><button class="btn btn-primary" onclick="editProduct()">+ إضافة منتج</button></div>
         <div class="tbl-wrap"><table><thead><tr><th></th><th>المنتج</th><th>الصنف</th><th>السعر</th><th>الحالة</th><th>ظاهر</th><th></th></tr></thead><tbody id="prodRows"></tbody></table></div>
@@ -530,7 +547,7 @@ let lastLead="";
 function trackLead(){
   const phone=$("#cPhone")?.value.trim().replace(/\s/g,"");
   if(!phone||!/^(\+?218|00218|0)?9[1-5]\d{7}$/.test(phone)) return;
-  const d={name:$("#cName").value.trim(),phone,city:$("#cCity").value,items:cartLines().map(l=>({id:l.id,name:l.p.name,qty:l.qty})),total:subtotal()};
+  const d={name:$("#cName").value.trim(),phone,city:$("#cCity").value,optin:!!$("#cOptin")?.checked,items:cartLines().map(l=>({id:l.id,name:l.p.name,qty:l.qty})),total:subtotal()};
   const k=JSON.stringify(d); if(k===lastLead) return; lastLead=k;
   track("checkout",d);
 }
@@ -743,9 +760,30 @@ function renderAreas(){
   </select></label>`;
   updateSummary();
 }
+/* ---------- Discount codes (checked by the Google Sheet) ---------- */
+let COUPON=null;
+const COUPON_ERR={"not-found":"الكود غير صحيح","expired":"انتهت صلاحية هذا الكود","used-up":"انتهى عدد مرات استخدام هذا الكود",
+  "not-applicable":"هذا الكود لا ينطبق على المنتجات في سلتك","min-order":"","offline":"تعذّر التحقق من الكود، حاولي مرة أخرى"};
+const cartItemsForCoupon=()=>cartLines().map(l=>({id:l.id,price:l.p.price,qty:l.qty}));
+async function applyCoupon(){
+  const code=$("#cCoupon").value.trim().toUpperCase(), msg=$("#couponMsg");
+  COUPON=null;
+  if(!code){ msg.textContent=""; updateSummary(); return; }
+  msg.className="coupon-msg"; msg.textContent="جارٍ التحقق…";
+  try{
+    const r=await fetch(`${DATA.settings.trackerUrl}?action=coupon&code=${encodeURIComponent(code)}&items=${encodeURIComponent(JSON.stringify(cartItemsForCoupon()))}`);
+    const d=await r.json();
+    if(d.ok&&d.code&&d.discount>0){ COUPON=d; msg.className="coupon-msg ok"; msg.textContent=`تم تطبيق الكود ${d.code}: خصم ${d.type==="percent"?d.value+"%":fmt(d.value)+" د.ل"} (−${fmt(d.discount)} د.ل)`; }
+    else { msg.className="coupon-msg bad"; msg.textContent=d.error==="min-order"?`هذا الكود يعمل للطلبات من ${fmt(d.minOrder)} د.ل فأكثر`:(COUPON_ERR[d.error]||COUPON_ERR["not-found"]); }
+  }catch(e){ msg.className="coupon-msg bad"; msg.textContent=COUPON_ERR.offline; }
+  updateSummary();
+}
+const discount=()=>COUPON?COUPON.discount:0;
+
 function checkout(){
   if(!cartLines().length) return;
   const c=ls.get(LS_CUST,{});
+  COUPON=null;
   $("#cart").classList.remove("show");
   $("#mbox").className="m-box";
   $("#mbox").innerHTML=`<div class="m-pad">
@@ -763,19 +801,24 @@ function checkout(){
     <div id="areaWrap"></div>
     <label class="f">العنوان بالتفصيل<input class="inp" id="cAddr" value="${esc(c.address)}" placeholder="المنطقة، الشارع، أقرب معلم"></label>
     <label class="f">ملاحظات (اختياري)<textarea class="inp" id="cNote"></textarea></label>
+    ${DATA.settings.trackerUrl?`<label class="f">كود الخصم (اختياري)
+      <div class="coupon-row"><input class="inp" id="cCoupon" dir="ltr" placeholder="مثل EID20" autocomplete="off" onkeydown="if(event.key==='Enter')applyCoupon()"><button class="btn btn-ghost" type="button" onclick="applyCoupon()">تطبيق</button></div>
+      <span id="couponMsg" class="coupon-msg"></span></label>`:""}
+    <label class="optin"><input type="checkbox" id="cOptin" ${c.optin?"checked":""} onchange="trackLead()"> أرغب باستلام العروض والتهاني بالمناسبات من ريتوش على واتساب</label>
     <div id="summary" style="display:grid;gap:6px;margin:6px 0 10px"></div>
     <div class="err" id="cErr"></div>
     <button class="btn btn-primary btn-block" onclick="placeOrder()">تأكيد الطلب · الدفع عند الاستلام</button>
-    <p style="color:var(--muted);font-size:12px;margin-top:10px;text-align:center">نحتفظ باسمك ورقمك ومدينتك لدى ريتوش للتواصل معك بخصوص طلبك فقط.</p>
+    <p style="color:var(--muted);font-size:12px;margin-top:10px;text-align:center">نحتفظ باسمك ورقمك ومدينتك لدى ريتوش للتواصل معك بخصوص طلبك، وبالعروض فقط إذا وافقتِ عليها.</p>
   </div>`;
   renderAreas(); openModal();
 }
 function updateSummary(){
-  const city=$("#cCity")?.value, area=$("#cArea")?.value||"", fee=deliveryFee(city,area), sub=subtotal();
+  const city=$("#cCity")?.value, area=$("#cArea")?.value||"", fee=deliveryFee(city,area), sub=subtotal(), disc=discount(), net=sub-disc;
   const place=city?` (${esc(city)}${area&&area!==OTHER_AREA?"، "+esc(area):""})`:"";
   $("#summary").innerHTML=`<div class="row"><span>المنتجات</span><b>${fmt(sub)} د.ل</b></div>
+    ${disc?`<div class="row" style="color:var(--ok)"><span>خصم (${esc(COUPON.code)})</span><b>−${fmt(disc)} د.ل</b></div>`:""}
     <div class="row"><span>التوصيل${place}</span><b>${!city?"اختاري المدينة":feeText(fee)}</b></div>
-    <div class="row total"><span>الإجمالي</span><span>${city?totalText(sub,fee):fmt(sub)+" د.ل"}</span></div>
+    <div class="row total"><span>الإجمالي</span><span>${city?totalText(net,fee):fmt(net)+" د.ل"}</span></div>
     ${city&&fee&&fee.min!==fee.max?`<small style="color:var(--muted)">نؤكد لك سعر التوصيل النهائي عند تأكيد الطلب.</small>`:""}`;
 }
 function placeOrder(){
@@ -787,15 +830,17 @@ function placeOrder(){
   const area=$("#cArea")?.value||"";
   if($("#cArea")&&!area) return err("الرجاء اختيار المنطقة");
   if(address.length<3) return err("الرجاء كتابة العنوان");
-  ls.set(LS_CUST,{...ls.get(LS_CUST,{}),name,phone,city,area,address});
-  const lines=cartLines(), f=deliveryFee(city,area), sub=subtotal();
+  const optin=!!$("#cOptin")?.checked;
+  ls.set(LS_CUST,{...ls.get(LS_CUST,{}),name,phone,city,area,address,optin});
+  const lines=cartLines(), f=deliveryFee(city,area), sub=subtotal(), disc=discount();
   const fee=f&&f.min===f.max?f.min:null, areaName=area===OTHER_AREA?"غير موجودة في القائمة":area;
-  const order={no:"RT-"+Date.now().toString().slice(-6), date:new Date().toISOString(), name,phone,city,area:areaName,address,note,
-    items:lines.map(l=>({id:l.id,name:l.p.name,price:l.p.price,qty:l.qty,availability:l.p.availability})), subtotal:sub, delivery:fee, deliveryText:feeText(f), totalText:totalText(sub,f), status:"جديد"};
+  const order={no:"RT-"+Date.now().toString().slice(-6), date:new Date().toISOString(), name,phone,city,area:areaName,address,note,optin,
+    items:lines.map(l=>({id:l.id,name:l.p.name,price:l.p.price,qty:l.qty,availability:l.p.availability})), subtotal:sub,
+    coupon:COUPON?COUPON.code:"", discount:disc, delivery:fee, deliveryText:feeText(f), totalText:totalText(sub-disc,f), status:"جديد"};
   const orders=ls.get(LS_ORDERS,[]); orders.unshift(order); ls.set(LS_ORDERS,orders);
   track("order",{order}); clearTimeout(cartTimer);
   const msg=`طلب جديد من موقع ريتوش\nرقم الطلب: ${order.no}\n\n`+order.items.map(i=>`• ${i.name} × ${i.qty} = ${fmt(i.price*i.qty)} د.ل (${i.availability==="pre"?"حجز":"فوري"})`).join("\n")+
-    `\n\nالمنتجات: ${fmt(sub)} د.ل\nالتوصيل: ${order.deliveryText}\nالإجمالي: ${order.totalText}\n\nالاسم: ${name}\nالهاتف: ${phone}\nالمدينة: ${city}${areaName?"\nالمنطقة: "+areaName:""}\nالعنوان: ${address}${note?"\nملاحظات: "+note:""}\nالدفع: عند الاستلام`;
+    `\n\nالمنتجات: ${fmt(sub)} د.ل${disc?`\nكود الخصم: ${order.coupon} (−${fmt(disc)} د.ل)`:""}\nالتوصيل: ${order.deliveryText}\nالإجمالي: ${order.totalText}\n\nالاسم: ${name}\nالهاتف: ${phone}\nالمدينة: ${city}${areaName?"\nالمنطقة: "+areaName:""}\nالعنوان: ${address}${note?"\nملاحظات: "+note:""}\nالدفع: عند الاستلام`;
   cart=[]; saveCart(); clearTimeout(cartTimer);   // the order already closed this cart on the Sheet
   const wa=DATA.settings.whatsapp, waUrl=wa?`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`:"";
   $("#mbox").innerHTML=`<div class="m-pad" style="text-align:center">
@@ -829,7 +874,7 @@ function route(){
 function showAdmin(){
   const ok=sessionStorage.getItem(LS_ADMIN)==="1";
   $("#adminLogin").classList.toggle("hidden",ok); $("#adminPanel").classList.toggle("hidden",!ok);
-  if(ok){ renderAdminProducts(); renderOrders(); renderSettings(); loadStats(); }
+  if(ok){ renderAdminProducts(); renderOrders(); renderSettings(); renderCoupons(); renderCampaign(); loadStats(); }
 }
 
 /* ---------- Statistics (from the Google Sheet) ---------- */
@@ -846,7 +891,7 @@ async function loadStats(){
     const r=await fetch(`${url}?action=stats&key=${encodeURIComponent(key)}`);
     const d=await r.json();
     if(!d.ok){ statsMsg(keyForm(d.error==="bad-key"?"المفتاح غير صحيح، أو لم يُغيَّر ADMIN_KEY في السكربت بعد.":"تعذّر قراءة البيانات.")); return; }
-    STATS=d; renderStats(); renderCustomers(); renderOrders();
+    STATS=d; renderStats(); renderCustomers(); renderOrders(); renderCoupons(); renderCampaign();
   }catch(e){ statsMsg(`<p style="color:#b3261e">تعذّر الاتصال بملف Google Sheet. تأكدي من الرابط ومن نشر السكربت لـ "Anyone".</p><button class="btn btn-ghost" style="margin-top:10px" onclick="loadStats()">إعادة المحاولة</button>`); }
 }
 function keyForm(msg){
@@ -892,8 +937,8 @@ function renderCustomers(){
       <button class="btn btn-ghost" onclick="exportCustomers()">تنزيل الأرقام (CSV)</button>
     </div>
     <p style="color:var(--muted);font-size:13px;margin-bottom:10px">كل من كتب رقمه في نموذج الطلب. "زبونة" = أكملت طلباً، "مهتمة" = كتبت رقمها ولم تكمل.</p>
-    ${list.length?`<div class="tbl-wrap"><table><thead><tr><th>الاسم</th><th>الرقم</th><th>المدينة</th><th>النوع</th><th>الطلبات</th><th>آخر ظهور</th><th></th></tr></thead><tbody>
-      ${list.map(c=>`<tr><td>${esc(c.name)}</td><td dir="ltr" style="text-align:right">${esc(c.phone)}</td><td>${esc(c.city)}</td><td>${c.type==="customer"?"زبونة":"مهتمة"}</td><td>${fmt(c.orders)}</td><td>${shortDate(c.lastSeen)}</td><td><a class="mini" href="${waLink(c.phone)}" target="_blank" rel="noopener">واتساب</a></td></tr>`).join("")}
+    ${list.length?`<div class="tbl-wrap"><table><thead><tr><th>الاسم</th><th>الرقم</th><th>المدينة</th><th>النوع</th><th>العروض</th><th>الطلبات</th><th>آخر ظهور</th><th></th></tr></thead><tbody>
+      ${list.map(c=>`<tr><td>${esc(c.name)}</td><td dir="ltr" style="text-align:right">${esc(c.phone)}</td><td>${esc(c.city)}</td><td>${c.type==="customer"?"زبونة":"مهتمة"}</td><td>${c.optin?"✓ موافقة":"—"}</td><td>${fmt(c.orders)}</td><td>${shortDate(c.lastSeen)}</td><td><a class="mini" href="${waLink(c.phone)}" target="_blank" rel="noopener">واتساب</a></td></tr>`).join("")}
     </tbody></table></div>`:`<div class="empty" style="padding:20px 0">لا توجد أرقام بعد</div>`}`;
 }
 function exportCustomers(){
@@ -941,7 +986,7 @@ function renderAccount(){
   const myOrders=m?ls.get(LS_ORDERS,[]).filter(o=>o.phone===m.phone):[];
   const custPart=m?`
     <div class="acct-hello"><div class="acct-av">${esc(m.name.trim()[0]||"R")}</div><div><b>${esc(m.name)}</b><br><small dir="ltr">${esc(m.phone)}</small>${m.city?`<small> · ${esc(m.city)}</small>`:""}</div></div>
-    <p class="note" style="margin:12px 0">بياناتك محفوظة، وستُملأ تلقائياً عند إتمام الطلب.</p>
+    <p class="note" style="margin:12px 0">بياناتك محفوظة، وستُملأ تلقائياً عند إتمام الطلب.${m.optin?"<br>✓ مشتركة في عروض ريتوش على واتساب.":""}</p>
     <h4 style="color:var(--wine);margin:6px 0">طلباتي على هذا الجهاز</h4>
     ${myOrders.length?myOrders.map(o=>`<div class="order"><header><b>${esc(o.no)}</b><small style="color:var(--muted)">${new Date(o.date).toLocaleDateString("ar-LY")}</small></header><small>${o.items.map(i=>esc(i.name)+" × "+i.qty).join("، ")}</small><div><b>${esc(o.totalText||fmt(o.subtotal)+" د.ل")}</b></div></div>`).join(""):`<p style="color:var(--muted);font-size:14px">لا توجد طلبات بعد.</p>`}
     <div style="display:grid;gap:8px;margin-top:12px">
@@ -952,9 +997,10 @@ function renderAccount(){
     <label class="f">الاسم الكامل<input class="inp" id="mName" value="${esc(c.name)}" autocomplete="name"></label>
     <label class="f">رقم الهاتف<input class="inp" id="mPhone" value="${esc(c.phone)}" inputmode="tel" dir="ltr" placeholder="09XXXXXXXX" autocomplete="tel"></label>
     <label class="f">المدينة<select class="inp" id="mCity"><option value="">اختاري المدينة</option>${DATA.settings.cities.map(x=>`<option ${c.city===x.name?"selected":""}>${esc(x.name)}</option>`).join("")}</select></label>
+    <label class="optin"><input type="checkbox" id="mOptin" ${c.optin?"checked":""}> أرغب باستلام العروض والتهاني بالمناسبات من ريتوش على واتساب</label>
     <div class="err" id="mErr"></div>
     <button class="btn btn-primary btn-block" onclick="memberLogin()">تسجيل الدخول</button>
-    <p style="color:var(--muted);font-size:12px;margin-top:8px;text-align:center">نحتفظ باسمك ورقمك لدى ريتوش للتواصل معك بخصوص طلباتك فقط.</p>`;
+    <p style="color:var(--muted);font-size:12px;margin-top:8px;text-align:center">نحتفظ باسمك ورقمك لدى ريتوش للتواصل معك بخصوص طلباتك، وبالعروض فقط إذا وافقتِ عليها.</p>`;
   $("#acctBody").innerHTML=custPart+`
     <details class="admin-entry" ${isAdmin()?"open":""}>
       <summary>دخول الإدارة</summary>
@@ -972,15 +1018,158 @@ function memberLogin(){
   const name=$("#mName").value.trim(), phone=$("#mPhone").value.trim().replace(/\s/g,""), city=$("#mCity").value;
   if(name.length<3) return $("#mErr").textContent="الرجاء كتابة الاسم";
   if(!PHONE_RE.test(phone)) return $("#mErr").textContent="رقم الهاتف غير صحيح (مثال: 0912345678)";
-  const c=ls.get(LS_CUST,{}); ls.set(LS_CUST,{...c,name,phone,city,member:true});
-  track("signup",{name,phone,city});
+  const optin=!!$("#mOptin").checked;
+  const c=ls.get(LS_CUST,{}); ls.set(LS_CUST,{...c,name,phone,city,optin,member:true});
+  track("signup",{name,phone,city,optin});
   updateAcctBtn(); renderAccount(); toast("أهلاً "+name.split(" ")[0]+"، تم تسجيل الدخول");
 }
 function editMember(){const c=ls.get(LS_CUST,{});ls.set(LS_CUST,{...c,member:false});renderAccount();updateAcctBtn()}
 function memberLogout(){ls.del(LS_CUST);updateAcctBtn();renderAccount();toast("تم تسجيل الخروج")}
 function adminTab(t){
   document.querySelectorAll(".tabs .chip").forEach(b=>b.classList.toggle("on",b.dataset.tab===t));
-  ["stats","customers","prod","orders","settings"].forEach(x=>$("#tab-"+x).classList.toggle("hidden",x!==t));
+  ["stats","customers","coupons","campaign","prod","orders","settings"].forEach(x=>$("#tab-"+x).classList.toggle("hidden",x!==t));
+}
+
+/* ---------- Admin: discount codes ---------- */
+const SITE_URL="https://retouche-libya.pages.dev";
+async function adminPost(op,payload){
+  const r=await fetch(DATA.settings.trackerUrl,{method:"POST",headers:{"Content-Type":"text/plain;charset=utf-8"},body:JSON.stringify({type:"admin",key:ls.get(LS_KEY,""),op,...payload})});
+  return r.json();
+}
+const couponLabel=c=>c.type==="percent"?`${c.value}%`:`${fmt(c.value)} د.ل`;
+function couponState(c){
+  const today=new Date().toISOString().slice(0,10);
+  if(!c.active) return ["موقوف","b-out"];
+  if(c.expires&&c.expires<today) return ["منتهي","b-out"];
+  if(c.maxUses&&c.uses>=c.maxUses) return ["استُنفد","b-out"];
+  return ["فعّال","b-now"];
+}
+function renderCoupons(){
+  if(!STATS){ $("#couponsBody").innerHTML=`<p style="color:var(--muted)">افتحي تبويب <b>الإحصائيات</b> وأدخلي المفتاح السري أولاً، فالأكواد محفوظة في ملف Google Sheet.</p>`; return; }
+  const list=STATS.coupons||[];
+  $("#couponsBody").innerHTML=`
+    <div class="row" style="align-items:center;margin-bottom:12px;flex-wrap:wrap"><div><b>أكواد الخصم</b><br><small style="color:var(--muted)">تكتب الزبونة الكود عند إتمام الطلب، ويُحسب الخصم تلقائياً.</small></div>
+      <button class="btn btn-primary" onclick="editCoupon()">+ كود جديد</button></div>
+    ${list.length?`<div class="tbl-wrap"><table><thead><tr><th>الكود</th><th>الخصم</th><th>الحد الأدنى</th><th>ينتهي</th><th>الاستخدام</th><th>الحالة</th><th></th></tr></thead><tbody>
+      ${list.map(c=>{const [st,cls]=couponState(c);return `<tr><td><b dir="ltr">${esc(c.code)}</b>${c.note?`<br><small style="color:var(--muted)">${esc(c.note)}</small>`:""}</td>
+        <td>${couponLabel(c)}${c.products.length?`<br><small style="color:var(--muted)">${c.products.map(id=>esc(findP(id)?.name||id)).join("، ")}</small>`:""}</td>
+        <td>${c.minOrder?fmt(c.minOrder)+" د.ل":"—"}</td><td>${c.expires||"بدون"}</td><td>${fmt(c.uses)}${c.maxUses?" / "+fmt(c.maxUses):""}</td>
+        <td><span class="badge ${cls}" style="position:static">${st}</span></td>
+        <td style="white-space:nowrap"><button class="mini" onclick="editCoupon('${esc(c.code)}')">تعديل</button> <button class="mini" onclick="shareCoupon('${esc(c.code)}')">مشاركة</button> <button class="mini del" onclick="deleteCoupon('${esc(c.code)}')">حذف</button></td></tr>`}).join("")}
+    </tbody></table></div>`:`<div class="empty" style="padding:20px 0">لا توجد أكواد بعد. أنشئي أول كود، مثلاً <b dir="ltr">EID20</b> لخصم 20% في العيد.</div>`}`;
+}
+function editCoupon(code){
+  const c=(STATS.coupons||[]).find(x=>x.code===code)||{code:"",type:"percent",value:10,minOrder:0,expires:"",maxUses:0,active:true,products:[],note:""};
+  $("#mbox").className="m-box";
+  $("#mbox").innerHTML=`<div class="m-pad">
+    <div class="row" style="align-items:center;margin-bottom:12px"><h2 style="color:var(--wine)">${code?"تعديل كود":"كود خصم جديد"}</h2><button class="x" onclick="closeAll()">×</button></div>
+    <label class="f">الكود (أحرف إنجليزية وأرقام)<div class="coupon-row"><input class="inp" id="kCode" dir="ltr" value="${esc(c.code)}" ${code?"readonly":""} maxlength="20" oninput="this.value=this.value.toUpperCase().replace(/[^A-Z0-9_-]/g,'')">${code?"":`<button class="btn btn-ghost" type="button" onclick="$('#kCode').value='RT'+Math.random().toString(36).slice(2,7).toUpperCase()">توليد</button>`}</div></label>
+    <div class="two">
+      <label class="f">نوع الخصم<select class="inp" id="kType"><option value="percent" ${c.type==="percent"?"selected":""}>نسبة مئوية %</option><option value="fixed" ${c.type==="fixed"?"selected":""}>مبلغ ثابت د.ل</option></select></label>
+      <label class="f">قيمة الخصم<input class="inp" id="kValue" type="number" min="1" value="${esc(c.value)}"></label>
+    </div>
+    <div class="two">
+      <label class="f">الحد الأدنى للطلب د.ل (اختياري)<input class="inp" id="kMin" type="number" min="0" value="${c.minOrder||""}" placeholder="بدون"></label>
+      <label class="f">ينتهي في (اختياري)<input class="inp" id="kExp" type="date" value="${esc(c.expires)}"></label>
+    </div>
+    <label class="f">أقصى عدد مرات استخدام (اختياري)<input class="inp" id="kMax" type="number" min="0" value="${c.maxUses||""}" placeholder="بدون حد"></label>
+    <div class="f" style="margin-bottom:12px"><span style="font-weight:500;font-size:14px">ينطبق على</span>
+      <div class="kprods">${DATA.products.map(p=>`<label><input type="checkbox" class="kProd" value="${esc(p.id)}" ${c.products.includes(p.id)?"checked":""}> ${esc(p.name)}</label>`).join("")}</div>
+      <small style="color:var(--muted)">لا تختاري شيئاً ليكون الخصم على كل المنتجات.</small></div>
+    <label class="f">ملاحظة لك (اختياري)<input class="inp" id="kNote" value="${esc(c.note)}" placeholder="مثل: عرض عيد الفطر"></label>
+    <label style="display:flex;gap:8px;align-items:center;margin-bottom:12px"><input type="checkbox" id="kActive" ${c.active?"checked":""}> الكود فعّال</label>
+    <div class="err" id="kErr"></div>
+    <button class="btn btn-primary btn-block" id="kSave" onclick="saveCoupon()">حفظ الكود</button>
+  </div>`;
+  openModal();
+}
+async function saveCoupon(){
+  const coupon={code:$("#kCode").value.trim().toUpperCase(),type:$("#kType").value,value:Number($("#kValue").value),minOrder:Number($("#kMin").value||0),
+    expires:$("#kExp").value,maxUses:Number($("#kMax").value||0),products:[...document.querySelectorAll(".kProd:checked")].map(i=>i.value),note:$("#kNote").value.trim(),active:$("#kActive").checked};
+  const err=m=>$("#kErr").textContent=m;
+  if(!/^[A-Z0-9_-]{3,20}$/.test(coupon.code)) return err("الكود من 3 إلى 20 حرفاً إنجليزياً أو رقماً");
+  if(!(coupon.value>0)) return err("اكتبي قيمة الخصم");
+  if(coupon.type==="percent"&&coupon.value>90) return err("النسبة يجب ألا تزيد عن 90%");
+  $("#kSave").disabled=true; err("جارٍ الحفظ…");
+  try{ const d=await adminPost("saveCoupon",{coupon}); if(!d.ok) throw d.error;
+    closeAll(); toast("تم حفظ الكود "+coupon.code); await loadStats(); adminTab("coupons"); }
+  catch(e){ $("#kSave").disabled=false; err(e==="bad-key"?"المفتاح السري غير صحيح":"تعذّر الحفظ، حاولي مرة أخرى"); }
+}
+async function deleteCoupon(code){
+  if(!confirm(`حذف الكود ${code}؟ لن تستطيع الزبائن استخدامه بعد الآن.`)) return;
+  try{ const d=await adminPost("deleteCoupon",{code}); if(!d.ok) throw 0; toast("تم حذف الكود"); await loadStats(); adminTab("coupons"); }
+  catch(e){ toast("تعذّر الحذف"); }
+}
+function couponPromo(c){
+  return `استخدمي كود الخصم ${c.code} واحصلي على خصم ${couponLabel(c)}${c.minOrder?` للطلبات من ${fmt(c.minOrder)} د.ل`:""}${c.expires?` حتى ${c.expires}`:""} 🎁`;
+}
+function shareCoupon(code){
+  const c=STATS.coupons.find(x=>x.code===code);
+  const text=`✨ ريتوش · بوكسات مكياج إيفوريا\n${couponPromo(c)}\nاطلبي الآن: ${SITE_URL}`;
+  navigator.clipboard?.writeText(text).then(()=>toast("تم نسخ رسالة العرض، الصقيها في واتساب أو إنستغرام")).catch(()=>prompt("انسخي الرسالة:",text));
+}
+
+/* ---------- Admin: WhatsApp messages for occasions ---------- */
+const CAMP_TEMPLATES={
+  eidFitr:{label:"عيد الفطر",text:"كل عام وأنتِ بخير يا {الاسم} 🌙✨\nعيد فطر مبارك من ريتوش، وعساكِ من العايدين.\n{العرض}\nتسوّقي من هنا: {الرابط}"},
+  eidAdha:{label:"عيد الأضحى",text:"عيد أضحى مبارك يا {الاسم} 🐑✨\nكل عام وأنتِ وعائلتك بخير من ريتوش.\n{العرض}\nتسوّقي من هنا: {الرابط}"},
+  ramadan:{label:"رمضان",text:"رمضان كريم يا {الاسم} 🌙\nتقبّل الله صيامك وقيامك، من فريق ريتوش.\n{العرض}\n{الرابط}"},
+  newYear:{label:"رأس السنة",text:"سنة سعيدة يا {الاسم} 🎉\nنتمنى لك عاماً جميلاً مليئاً بالإطلالات الحلوة من ريتوش.\n{العرض}\n{الرابط}"},
+  offer:{label:"عرض خاص",text:"أهلاً {الاسم} 💄\nعرض خاص من ريتوش على بوكسات مكياج إيفوريا!\n{العرض}\nاطلبي الآن: {الرابط}"},
+  restock:{label:"وصول بضاعة جديدة",text:"أهلاً {الاسم} ✨\nوصلت دفعة جديدة من بوكسات إيفوريا، والكمية محدودة.\n{العرض}\nاطلبي الآن: {الرابط}"},
+  custom:{label:"رسالة مخصصة",text:"أهلاً {الاسم}\n\n{الرابط}"}
+};
+let camp={tpl:"offer",coupon:"",audience:"optin",city:"",text:CAMP_TEMPLATES.offer.text};
+// Each different message keeps its own "already sent" marks on this device.
+const campKey=()=>{let h=0;for(const ch of camp.text+"|"+camp.coupon)h=(h*31+ch.codePointAt(0))|0;return "rt_camp_"+(h>>>0).toString(36)};
+function campRecipients(){
+  return (STATS?.customers||[]).filter(c=>c.phone&&(camp.audience==="all"||(camp.audience==="optin"?c.optin:c.type==="customer"))&&(!camp.city||c.city===camp.city));
+}
+function campMessage(c){
+  const cp=(STATS.coupons||[]).find(x=>x.code===camp.coupon);
+  const first=String(c?.name||"").trim().split(/\s+/)[0]||"";
+  return camp.text.replace(/\{الاسم\}/g,first||"عزيزتي").replace(/\{العرض\}/g,cp?couponPromo(cp):"").replace(/\{الكود\}/g,cp?cp.code:"").replace(/\{الرابط\}/g,SITE_URL).replace(/\n{3,}/g,"\n\n").trim();
+}
+function renderCampaign(){
+  if(!STATS){ $("#campBody").innerHTML=`<p style="color:var(--muted)">افتحي تبويب <b>الإحصائيات</b> وأدخلي المفتاح السري أولاً، لتظهر قائمة الزبائن.</p>`; return; }
+  const sent=new Set(ls.get(campKey(),[])), rec=campRecipients(), cities=[...new Set(STATS.customers.map(c=>c.city).filter(Boolean))];
+  const optins=STATS.customers.filter(c=>c.optin).length, active=(STATS.coupons||[]).filter(c=>couponState(c)[0]==="فعّال");
+  $("#campBody").innerHTML=`
+    <p class="note" style="margin-bottom:14px">اكتبي الرسالة مرة واحدة، ثم اضغطي <b>إرسال</b> بجانب كل زبونة: يفتح واتساب والرسالة جاهزة باسمها، فتضغطين زر الإرسال فقط. واتساب لا يسمح بالإرسال التلقائي الجماعي مجاناً، وإرسال رسائل كثيرة متشابهة بسرعة لأشخاص لم يحفظوا رقمك قد يوقف حسابك.</p>
+    <div class="two">
+      <label class="f">المناسبة<select class="inp" onchange="camp.tpl=this.value;camp.text=CAMP_TEMPLATES[this.value].text;renderCampaign()">${Object.entries(CAMP_TEMPLATES).map(([k,t])=>`<option value="${k}" ${camp.tpl===k?"selected":""}>${t.label}</option>`).join("")}</select></label>
+      <label class="f">إرفاق كود خصم (اختياري)<select class="inp" onchange="camp.coupon=this.value;renderCampaign()"><option value="">بدون كود</option>${active.map(c=>`<option value="${esc(c.code)}" ${camp.coupon===c.code?"selected":""}>${esc(c.code)} · ${couponLabel(c)}</option>`).join("")}</select></label>
+    </div>
+    <label class="f">نص الرسالة <small style="color:var(--muted)">{الاسم} = اسم الزبونة، {العرض} = تفاصيل كود الخصم، {الرابط} = رابط المتجر</small>
+      <textarea class="inp" rows="6" onchange="camp.text=this.value;renderCampaign()">${esc(camp.text)}</textarea></label>
+    <div class="two">
+      <label class="f">إلى من؟<select class="inp" onchange="camp.audience=this.value;renderCampaign()">
+        <option value="optin" ${camp.audience==="optin"?"selected":""}>من وافقن على استلام العروض (${fmt(optins)})</option>
+        <option value="customer" ${camp.audience==="customer"?"selected":""}>كل من طلبت من المتجر</option>
+        <option value="all" ${camp.audience==="all"?"selected":""}>كل الأرقام</option></select></label>
+      <label class="f">المدينة<select class="inp" onchange="camp.city=this.value;renderCampaign()"><option value="">كل المدن</option>${cities.map(c=>`<option ${camp.city===c?"selected":""}>${esc(c)}</option>`).join("")}</select></label>
+    </div>
+    ${camp.audience!=="optin"?`<p class="coupon-msg bad" style="margin-bottom:10px">تنبيه: بعض هذه الأرقام لم توافق على استلام العروض. أرسلي لهن التهاني فقط، أو اكتفي بمن وافقن.</p>`:""}
+    <div class="camp-preview"><small style="color:var(--muted)">معاينة الرسالة:</small><div>${esc(campMessage(rec[0]||{name:"سارة"})).replace(/\n/g,"<br>")}</div></div>
+    <div class="row" style="align-items:center;margin:14px 0 8px;flex-wrap:wrap;gap:8px">
+      <b>المستلمون: ${fmt(rec.length)} · أُرسلت ${fmt(rec.filter(c=>sent.has(c.phone)).length)}</b>
+      <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="mini" onclick="copyCampText()">نسخ الرسالة</button><button class="mini" onclick="exportVcf()">تنزيل جهات الاتصال (vCard)</button><button class="mini" onclick="ls.del(campKey());renderCampaign()">تصفير علامات الإرسال</button></div>
+    </div>
+    ${rec.length?`<div class="tbl-wrap"><table><tbody>${rec.map(c=>`<tr class="${sent.has(c.phone)?"sent":""}"><td>${esc(c.name)}</td><td dir="ltr" style="text-align:right">${esc(c.phone)}</td><td>${esc(c.city)}</td>
+      <td style="text-align:left"><a class="btn ${sent.has(c.phone)?"btn-ghost":"btn-primary"} camp-send" href="${waLink(c.phone)}?text=${encodeURIComponent(campMessage(c))}" target="_blank" rel="noopener" onclick="markSent('${esc(c.phone)}')">${sent.has(c.phone)?"✓ أُرسلت":"إرسال ↗"}</a></td></tr>`).join("")}</tbody></table></div>`
+      :`<div class="empty" style="padding:20px 0">لا يوجد مستلمون بهذا الاختيار بعد.</div>`}
+    <p style="color:var(--muted);font-size:13px;margin-top:12px">للإرسال لعدد كبير مرة واحدة: نزّلي جهات الاتصال (vCard) واحفظيها في جوالك، ثم في <b>واتساب للأعمال</b> أنشئي <b>قائمة بث</b> (Broadcast) وأرسلي الرسالة لهن جميعاً. تصل رسالة البث فقط لمن حفظت رقم ريتوش عندها.</p>`;
+}
+function markSent(phone){ const k=campKey(), s=new Set(ls.get(k,[])); s.add(phone); ls.set(k,[...s]); setTimeout(renderCampaign,300); }
+function copyCampText(){
+  const t=campMessage({name:""}).replace("عزيزتي","");
+  navigator.clipboard?.writeText(t).then(()=>toast("تم نسخ الرسالة")).catch(()=>prompt("انسخي الرسالة:",t));
+}
+function exportVcf(){
+  const rec=campRecipients(); if(!rec.length) return toast("لا توجد أرقام");
+  const intl=p=>"+218"+String(p).replace(/\D/g,"").replace(/^0/,"");
+  const vcf=rec.map(c=>`BEGIN:VCARD\r\nVERSION:3.0\r\nFN:${(c.name||"زبونة")} - ريتوش\r\nTEL;TYPE=CELL:${intl(c.phone)}\r\nNOTE:Retouche${c.city?" · "+c.city:""}\r\nEND:VCARD`).join("\r\n");
+  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([vcf],{type:"text/vcard"}));a.download="retouche-customers.vcf";a.click();setTimeout(()=>URL.revokeObjectURL(a.href),1000);
 }
 function renderAdminProducts(){
   $("#prodRows").innerHTML=DATA.products.map(p=>`<tr>
@@ -1067,7 +1256,8 @@ function renderOrders(){
       (os.length?os.map(o=>`<div class="order"><header><b>${esc(o.no)} · ${esc(o.name)}</b><small style="color:var(--muted)">${shortDate(o.time)}</small></header>
         <div><span dir="ltr">${esc(o.phone)}</span> · ${esc(o.city)}${o.area?"، "+esc(o.area):""}</div>
         <div style="color:var(--muted)">${esc(o.items)}</div>
-        <div class="row"><b>${fmt(o.subtotal)} د.ل + توصيل ${esc(o.delivery)}</b><a class="mini" href="${waLink(o.phone)}" target="_blank" rel="noopener">واتساب</a></div></div>`).join("")
+        ${o.coupon?`<div style="color:var(--ok)">كود الخصم: <b dir="ltr">${esc(o.coupon)}</b>${o.discount?` (−${fmt(o.discount)} د.ل)`:""}</div>`:""}
+        <div class="row"><b>${fmt(o.subtotal-(Number(o.discount)||0))} د.ل + توصيل ${esc(o.delivery)}</b><a class="mini" href="${waLink(o.phone)}" target="_blank" rel="noopener">واتساب</a></div></div>`).join("")
       :`<div class="empty">لا توجد طلبات بعد</div>`);
     return;
   }
